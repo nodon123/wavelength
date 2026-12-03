@@ -7,7 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test tests/server.test.js",
+    "test": "node --test tests/server.test.js tests/grouping.test.mjs",
     "dev": "node scripts/dev.js"
   }
 }

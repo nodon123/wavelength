@@ -379,3 +379,28 @@ test('students sharing one email (e.g. test phones) all stay in the class over t
   assert.equal(t.students.filter(p => p.status === 'active').length, 4);
   for (const p of phones) assert.equal((await withClock(t0 + 10 * 60e3 + 6, () => me(code, p))).me.status, 'active');
 });
+
+// ---------------- Zero repeats: who-has-met history
+test('zero repeats: history is recorded on reshuffle, hidden from students, cleared by reset and new session', async () => {
+  const code = await makeClass();
+  const s = [];
+  for (const nm of ['Ana', 'Ben', 'Cai', 'Dee']) s.push(await join(code, nm));
+  await fac(code, 'settings', { noRepeat: true });
+  const map = { [s[0].sid]: 0, [s[1].sid]: 0, [s[2].sid]: 1, [s[3].sid]: 1 };
+  await fac(code, 'groups', { map, mode: 'size', size: 2, count: 2, reshuffle: true, rr: { order: s.map(x => x.sid), used: [0] } });
+  let t = await teacher(code);
+  assert.equal(t.meta.noRepeat, true);
+  const k = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+  assert.ok(t.meta.met[k(s[0].sid, s[1].sid)] >= 1);
+  assert.ok(t.meta.met[k(s[2].sid, s[3].sid)] >= 1);
+  assert.deepEqual(t.meta.rr.used, [0]);
+  const st = await me(code, s[0]);
+  assert.equal(st.meta.met, undefined); assert.equal(st.meta.rr, undefined);
+  await fac(code, 'settings', { resetMet: true });
+  t = await teacher(code);
+  assert.deepEqual(t.meta.met, {}); assert.equal(t.meta.rr, null);
+  await fac(code, 'groups', { map, mode: 'size', size: 2, count: 2, reshuffle: true });
+  await fac(code, 'newSession');
+  t = await teacher(code);
+  assert.deepEqual(t.meta.met, {});
+});

@@ -107,7 +107,8 @@ function closeSession(st, code, now) {
   Object.assign(m, { launched: false, ended: false, seg: 0, segAccum: 0, segStartedAt: null, running: false, priorMs: 0, pushedPrompt: null, projMode: 'join', projKey: null,
     session: (m.session || 1) + 1, round: (m.round || 0) + 1, headcount: 0, groupsSent: false, lastClosedAt: now });
   const manual = keep.filter(p => p.nophone && p.status === 'active');
-  manual.forEach(p => place(st, p, m.avoid === false ? -1 : (p.last != null ? p.last : -1)));
+  m.met = {}; m.rr = null;   // "who has met whom" is per class session
+  manual.forEach(p => place(st, p));
   cmds.push(['DEL', K(code, 'g')], ['DEL', K(code, 'ans')], ['DEL', K(code, 'done')], ['DEL', K(code, 'bio')], ['DEL', K(code, 'open')]);
   const flat = []; keep.forEach(p => flat.push(p.id, JSON.stringify(p))); if (flat.length) cmds.push(['HSET', K(code, 's'), ...flat]);
   const gflat = []; manual.forEach(p => gflat.push(p.id, String(st.groups[p.id]))); if (gflat.length) cmds.push(['HSET', K(code, 'g'), ...gflat]);
@@ -125,7 +126,7 @@ function groupCount(st) {
 }
 // Group for someone joining mid-stream: the smallest open group. In "group size" mode a new group
 // opens once every open group has reached the target size.
-function autoGroup(st, avoid) {
+function autoGroup(st, who) {
   const n = groupCount(st), sz = Array(n).fill(0), locked = st.meta.locked || [];
   present(st).forEach(p => { const g = st.groups[p.id]; if (g != null && g < n) sz[g]++; });
   const open = [...sz.keys()].filter(g => !locked[g]);
@@ -134,9 +135,24 @@ function autoGroup(st, avoid) {
   // (or once class has started) a late joiner only fills the smallest existing group — no one else moves.
   const settled = st.meta.groupsSent || st.meta.launched;
   if (st.meta.groupMode === 'size' && !settled && n < MAX_GROUPS && pool.every(g => sz[g] >= st.meta.groupSize)) return n;
-  return pool.sort((a, b) => (sz[a] - sz[b]) || ((a === avoid ? 1 : 0) - (b === avoid ? 1 : 0)) || a - b)[0];
+  // Zero-repeats mode: among the smallest groups, prefer the one with the fewest people this student has met.
+  const seen = (g) => {
+    if (!st.meta.noRepeat || !who) return 0;
+    const met = st.meta.met || {};
+    return present(st).filter(p => p.id !== who.id && st.groups[p.id] === g).reduce((t, p) => t + (met[pairId(p.id, who.id)] || 0), 0);
+  };
+  return pool.sort((a, b) => (sz[a] - sz[b]) || (seen(a) - seen(b)) || a - b)[0];
 }
-function place(st, p, avoid) { const g = autoGroup(st, avoid); st.groups[p.id] = g; return g; }
+function place(st, p) { const g = autoGroup(st, p); st.groups[p.id] = g; return g; }
+// Record who is grouped with whom, for zero-repeats mode. A reshuffle counts as a new meeting; small manual
+// moves only add pairs that weren't there before.
+function recordMet(st, groups, reshuffle) {
+  const m = st.meta, met = m.met = m.met || {}, by = {};
+  for (const id in groups) { if (!st.students[id]) continue; (by[groups[id]] = by[groups[id]] || []).push(id); }
+  Object.values(by).forEach(ms => { for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+    const k = pairId(ms[i], ms[j]); met[k] = reshuffle ? (met[k] || 0) + 1 : (met[k] || 1);
+  } });
+}
 
 function outMeta(st, strip) {
   const { pinHash, ...rest } = st.meta; rest.groupCount = groupCount(st);
@@ -162,7 +178,7 @@ function connectionsFor(st, sid) {
 function forStudent(st, sid, now) {
   const me = st.students[sid] || null;
   const roster = present(st).map(p => rosterEntry(st, p));
-  const meta = outMeta(st, ['scripts', 'templates', 'headcount']);
+  const meta = outMeta(st, ['scripts', 'templates', 'headcount', 'met', 'rr']);
   if (!me) return { v: st.v, now, base: PUBLIC_BASE, meta, roster, me: null };
   const { email, linkedin, shareEmail, shareLinkedin, anon, name, status, late, id } = me;
   return { v: st.v, now, base: PUBLIC_BASE, meta, roster, me: {
@@ -172,7 +188,7 @@ function forStudent(st, sid, now) {
   } };
 }
 function forScreen(st, now) {
-  return { v: st.v, now, base: PUBLIC_BASE, meta: outMeta(st, ['scripts', 'introQuestions', 'templates', 'emailPolicy']), roster: present(st).map(p => rosterEntry(st, p)) };
+  return { v: st.v, now, base: PUBLIC_BASE, meta: outMeta(st, ['scripts', 'introQuestions', 'templates', 'emailPolicy', 'met', 'rr']), roster: present(st).map(p => rosterEntry(st, p)) };
 }
 function forTeacher(st, now) {
   const answers = {};
@@ -281,6 +297,11 @@ async function facilitatorAction(code, body, now) {
       cmds.push(['DEL', K(code, 'g')]); if (flat.length) cmds.push(['HSET', K(code, 'g'), ...flat]);
       // Brand-new groups start a fresh biography and fresh "done" marks; moving a few people keeps both.
       if (body.reshuffle) { cmds.push(['DEL', K(code, 'bio')]); m.round = (m.round || 0) + 1; }
+      // Before a reshuffle, the groups people were in also count as "met".
+      if (body.reshuffle) recordMet(st, st.groups, false);
+      const applied = {}; for (let i = 0; i < flat.length; i += 2) applied[flat[i]] = Number(flat[i + 1]);
+      recordMet(st, applied, !!body.reshuffle);
+      if (body.reshuffle) m.rr = body.rr && Array.isArray(body.rr.order) ? { order: body.rr.order.slice(0, 1000).map(String), used: (body.rr.used || []).slice(0, 1000).map(Number) } : null;
       break;
     }
     case 'groupMode': {
@@ -294,7 +315,8 @@ async function facilitatorAction(code, body, now) {
     case 'settings':
       if (body.name != null) m.name = clean(body.name, 80);
       if (body.expected != null) m.expected = Math.max(0, Math.min(1000, Number(body.expected) || 0));
-      if (body.avoid != null) m.avoid = !!body.avoid;
+      if (body.noRepeat != null) m.noRepeat = !!body.noRepeat;
+      if (body.resetMet) { m.met = {}; m.rr = null; }
       if (body.emailPolicy) m.emailPolicy = policyOf({ ...m.emailPolicy, ...body.emailPolicy });
       break;
     case 'remove': {
@@ -344,7 +366,7 @@ async function facilitatorAction(code, body, now) {
 function newMeta(code, b, now) {
   return { code, name: clean(b.name, 80) || 'My class', pinHash: hash(b.pin), createdAt: now, agenda: DEFAULT_AGENDA, budget: 20, seg: 0, segAccum: 0, segStartedAt: null, running: false, launched: false, ended: false, priorMs: 0,
     groupMode: 'count', groupCount: 5, groupSize: 4, locked: [], projMode: 'join', projKey: null, pushedPrompt: null, prompts: {}, scripts: {}, introQuestions: DEFAULT_Q, templates: [],
-    expected: Math.max(0, Math.min(1000, Number(b.expected) || 0)), avoid: true, session: 1, emailPolicy: policyOf(DEFAULT_EMAIL_POLICY), headcount: 0 };
+    expected: Math.max(0, Math.min(1000, Number(b.expected) || 0)), noRepeat: false, session: 1, emailPolicy: policyOf(DEFAULT_EMAIL_POLICY), headcount: 0 };
 }
 
 async function studentOp(code, b, now) {
@@ -387,7 +409,7 @@ async function studentOp(code, b, now) {
       st.students[id] = p;
       cmds.push(['HSET', K(code, 's'), id, JSON.stringify(p)], ['HSET', K(code, 'k'), id, kh], ['HSET', K(code, 'seen'), kh, String(now)], ['SET', K(code, 'open'), String(now), 'NX']);
       let g = st.groups[id];
-      if (g == null || g >= groupCount(st)) { g = place(st, p, st.meta.avoid === false ? -1 : (p.last != null ? p.last : -1)); cmds.push(['HSET', K(code, 'g'), id, String(g)]); }
+      if (g == null || g >= groupCount(st)) { g = place(st, p); cmds.push(['HSET', K(code, 'g'), id, String(g)]); }
       cmds.push(bump(code), ...touch(code));
       await redis(cmds);
       return { sid: id, key: newKey || key, g, late: p.late };

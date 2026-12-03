@@ -84,27 +84,139 @@ export function timing(meta, offset) {
   return { segIdx, item, seg: info(item.key), next: ag[segIdx + 1] ? info(ag[segIdx + 1].key) : null, planned, segElapsed, segLeft, classElapsed, planTotal, projected, overMin: Math.ceil((projected - (meta.budget || planTotal) * 60) / 60) };
 }
 
-export function assignGroups(list, count, locked, prev, avoid, seed) {
+// Randomness for reshuffles: a fresh random seed every time (crypto where available), so two reshuffles
+// in a row never follow a pattern.
+export function makeRng(seed) {
+  let a = (seed >>> 0) ^ (globalThis.crypto && globalThis.crypto.getRandomValues ? globalThis.crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 4294967296));
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const shuffle = (arr, rnd) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+export const pairKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+// Everyone who has already been grouped together this session: the saved history plus today's current groups.
+export function metWith(history, groups) {
+  const met = new Map(Object.entries(history || {}).map(([k, v]) => [k, Number(v) || 1]));
+  const by = {}; for (const id in (groups || {})) { const g = groups[id]; if (g != null) (by[g] = by[g] || []).push(id); }
+  Object.values(by).forEach(ms => { for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) { const k = pairKey(ms[i], ms[j]); if (!met.has(k)) met.set(k, 1); } });
+  return met;
+}
+
+// Make groups. Students in locked groups stay put; everyone else is shuffled and dealt into the smallest
+// open group (ties broken at random, so a lone student isn't always Teal).
+// With `met` (a Map of pairKey → times already grouped together), "zero repeats" mode: the groups are
+// searched so nobody is placed with someone they've already been grouped with, or as few repeats as possible.
+export function assignGroups(list, count, locked, prev, met, seed) {
+  const rnd = makeRng(seed || 0);
   const res = {}, members = Array.from({ length: count }, () => []);
   const put = (s, g) => { res[s.id] = g; members[g].push(s); };
   const pool = [];
   list.forEach(s => { const g = prev ? prev[s.id] : null; if (g != null && g < count && locked[g]) put(s, g); else pool.push(s); });
-  let x = (seed * 7919 + 17) % 233280;
-  const rnd = () => (x = (x * 9301 + 49297) % 233280) / 233280;
-  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  shuffle(pool, rnd);
   const open = [...Array(count).keys()].filter(g => !locked[g]);
   const targets = open.length ? open : [...Array(count).keys()];
+  const w = (a, b) => (met && met.get(pairKey(a.id, b.id))) || 0;
   pool.forEach(s => {
     const min = Math.min(...targets.map(g => members[g].length));
-    let best = targets.find(g => members[g].length === min), bc = 1e9;
-    targets.forEach(g => {
-      if (members[g].length !== min) return;
-      const c = avoid ? members[g].filter(m => (m.last != null && m.last === s.last) || (prev && prev[m.id] != null && prev[m.id] === prev[s.id])).length : 0;
-      if (c < bc) { bc = c; best = g; }
-    });
+    const tied = shuffle(targets.filter(g => members[g].length === min), rnd);
+    let best = tied[0], bc = Infinity;
+    if (met) tied.forEach(g => { const c = members[g].reduce((t, m) => t + w(s, m), 0); if (c < bc) { bc = c; best = g; } });
     put(s, best);
   });
+  if (met && met.size) improve(res, members, targets, pool, w, rnd);
   return res;
+}
+// Local search for zero-repeats mode: swap two students between open groups whenever that doesn't add repeats.
+// Group sizes never change. Restarts from random swaps until nobody repeats or the time budget runs out.
+function improve(res, members, targets, pool, w, rnd) {
+  if (pool.length < 2 || targets.length < 2) return;
+  const ids = new Set(pool.map(s => s.id));
+  const costIn = (s, g, skip) => members[g].reduce((t, m) => t + (m === s || m === skip ? 0 : w(s, m)), 0);
+  const total = () => targets.reduce((t, g) => { const ms = members[g]; let c = 0; for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) c += w(ms[i], ms[j]); return t + c; }, 0);
+  let cost = total();
+  const deadline = Date.now() + 250;
+  for (let it = 0; cost > 0 && Date.now() < deadline; it++) {
+    const a = pool[Math.floor(rnd() * pool.length)], b = pool[Math.floor(rnd() * pool.length)];
+    const ga = res[a.id], gb = res[b.id];
+    if (ga === gb || !ids.has(a.id) || !ids.has(b.id)) continue;
+    const delta = costIn(a, gb, b) + costIn(b, ga, a) - costIn(a, ga) - costIn(b, gb);
+    if (delta < 0 || (delta === 0 && rnd() < 0.5)) {
+      members[ga].splice(members[ga].indexOf(a), 1, b); members[gb].splice(members[gb].indexOf(b), 1, a);
+      res[a.id] = gb; res[b.id] = ga; cost += delta;
+    }
+  }
+}
+// Zero-repeats pairs: round-robin rotation (the "circle method") on a fixed random order. With an even
+// number of students, nobody repeats a partner for n−1 rounds (29 rounds for 30 students). With an odd
+// number, the one left over joins the pair where they repeat least. Returns null when the order no longer
+// matches who is here (someone joined or left), so the caller falls back to the search.
+export function roundRobin(order, round, ids) {
+  if (!order || order.length !== ids.length || !ids.every(id => order.includes(id))) return null;
+  const arr = order.length % 2 ? [...order, null] : [...order];
+  const n = arr.length; if (round >= n - 1) return null;
+  const rest = arr.slice(1), r = round % (n - 1);
+  const rot = [arr[0], ...rest.slice(rest.length - r), ...rest.slice(0, rest.length - r)];
+  const pairs = []; let extra = null;
+  for (let i = 0; i < n / 2; i++) { const a = rot[i], b = rot[n - 1 - i]; if (a == null || b == null) extra = a == null ? b : a; else pairs.push([a, b]); }
+  return { pairs, extra };
+}
+// Zero-repeats reshuffle. Pairs mode (group size 2, nothing locked) uses the round-robin rotation and picks
+// a random unused round in which nobody repeats; anything else, or when no clean round is left, uses the search.
+// Returns { map, rr } where rr is the rotation to save for next time (null when the search was used).
+export function noRepeatGroups({ list, count, locked, groups, history, rr, pairsMode, seed }) {
+  const rnd = makeRng(seed || 0);
+  const met = metWith(history, groups);
+  const ids = list.map(s => s.id);
+  if (pairsMode && ids.length >= 2 && !locked.some(Boolean)) {
+    const clean = (o, r) => { const x = roundRobin(o, r, ids); return x && x.pairs.every(([a, b]) => !met.get(pairKey(a, b))) ? x : null; };
+    let order = rr && rr.order, used = (rr && rr.used) || [], pick = null, r0 = -1;
+    if (roundRobin(order, 0, ids)) {
+      const rounds = shuffle([...Array(order.length - (order.length % 2 ? 0 : 1)).keys()].filter(r => !used.includes(r)), rnd);
+      for (const r of rounds) { pick = clean(order, r); if (pick) { r0 = r; break; } }
+    } else {
+      for (let t = 0; t < 60 && !pick; t++) { order = shuffle([...ids], rnd); used = []; pick = clean(order, 0); r0 = 0; }
+    }
+    if (pick) {
+      const nPairs = pick.pairs.length, colors = shuffle([...Array(nPairs).keys()], rnd), map = {};
+      pick.pairs.forEach(([a, b], i) => { map[a] = colors[i]; map[b] = colors[i]; });
+      if (pick.extra) {   // odd number: the extra student joins the pair they've met least
+        let best = 0, bc = Infinity;
+        shuffle([...pick.pairs.keys()], rnd).forEach(i => { const c = pick.pairs[i].reduce((t, id) => t + (met.get(pairKey(id, pick.extra)) || 0), 0); if (c < bc) { bc = c; best = i; } });
+        map[pick.extra] = colors[best];
+      }
+      return { map, n: nPairs, rr: { order, used: [...used, r0] } };
+    }
+  }
+  // Pairs with no clean rotation round left: look for a pairing where nobody repeats (exact search).
+  if (pairsMode && ids.length >= 2 && !locked.some(Boolean)) {
+    const m = matchUnmet(ids, met, rnd);
+    if (m) {
+      const nPairs = Math.floor(ids.length / 2), colors = shuffle([...Array(nPairs).keys()], rnd), map = {};
+      m.pairs.forEach(([a, b], i) => { map[a] = colors[i]; map[b] = colors[i]; });
+      if (m.extra) {
+        let best = 0, bc = Infinity;
+        shuffle([...m.pairs.keys()], rnd).forEach(i => { const c = m.pairs[i].reduce((t, id) => t + (met.get(pairKey(id, m.extra)) || 0), 0); if (c < bc) { bc = c; best = i; } });
+        map[m.extra] = colors[best];
+      }
+      return { map, n: nPairs, rr: rr || null };
+    }
+  }
+  return { map: assignGroups(list, count, locked, groups, met, seed), n: count, rr: rr || null };
+}
+// Backtracking search for pairs nobody has had before (most-constrained student first). With an odd number,
+// each student in turn may be the one left over. Gives up after a short time budget.
+function matchUnmet(ids, met, rnd) {
+  const deadline = Date.now() + 300;
+  const free = (a, b) => !met.get(pairKey(a, b));
+  const solve = (rest, pairs) => {
+    if (!rest.length) return pairs;
+    if (Date.now() > deadline) return null;
+    let pick = null, opts = null;
+    for (const a of rest) { const o = rest.filter(b => b !== a && free(a, b)); if (!opts || o.length < opts.length) { pick = a; opts = o; if (!o.length) return null; } }
+    for (const b of shuffle(opts, rnd)) { const r = solve(rest.filter(x => x !== pick && x !== b), [...pairs, [pick, b]]); if (r) return r; }
+    return null;
+  };
+  if (ids.length % 2 === 0) { const r = solve(shuffle([...ids], rnd), []); return r && { pairs: r, extra: null }; }
+  for (const x of shuffle([...ids], rnd)) { const r = solve(ids.filter(i => i !== x), []); if (r) return { pairs: r, extra: x }; if (Date.now() > deadline) break; }
+  return null;
 }
 // Groups: either a fixed number of groups, or a target size (the number follows from who is here).
 export const MAX_GROUPS = 36;
@@ -117,10 +229,10 @@ export function sizeRange(n, c) {
   const lo = Math.floor(n / c), hi = Math.ceil(n / c);
   return lo === hi ? lo + ' per group' : lo + '\u2013' + hi + ' per group';
 }
-export function pairStats(map, list) {
+export function pairStats(map, list, met) {
   const by = {}; list.forEach(s => { const g = map[s.id]; if (g == null) return; (by[g] = by[g] || []).push(s); });
   let fresh = 0, rep = 0;
-  Object.values(by).forEach(ms => { for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) ((ms[i].last != null && ms[i].last === ms[j].last) ? rep++ : fresh++); });
+  Object.values(by).forEach(ms => { for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) ((met && met.get(pairKey(ms[i].id, ms[j].id))) ? rep++ : fresh++); });
   return { fresh, rep };
 }
 

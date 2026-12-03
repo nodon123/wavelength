@@ -1,6 +1,6 @@
 import { html, useState, useEffect, useMemo } from './vendor/preact-htm.js';
 import { G, gLabel, info, GAMES, QUICK, TYPES, typeOf } from './content.js';
-import { ls, normCode, first, short, fmt, post, usePoll, useTick, timing, assignGroups, pairStats, QR, Toggle, Dots, useToast, joinUrl, prettyLink, GuideSheet, Shape, planCount, sizeRange, MAX_GROUPS } from './lib.js';
+import { ls, normCode, first, short, fmt, post, usePoll, useTick, timing, assignGroups, noRepeatGroups, metWith, pairStats, QR, Toggle, Dots, useToast, joinUrl, prettyLink, GuideSheet, Shape, planCount, sizeRange, MAX_GROUPS } from './lib.js';
 
 const clock = (startMs, offSec) => { if (!startMs) return ''; const d = new Date(startMs + offSec * 1000); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 
@@ -179,7 +179,7 @@ function RunPre({ data, meta, T, act, code, active, setView, openScreen }) {
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:12px">${meta.agenda.map(it => { const g = info(it.key); return html`<div style="display:flex;align-items:center;gap:10px;font-size:14.5px"><span style=${{ width: '10px', height: '10px', borderRadius: '50%', background: g.color }}></span><span style="flex:1;font-weight:700">${g.name}</span><span style="color:rgba(255,255,255,.6)">${it.mins} min</span></div>`; })}</div>
         <div style="font-size:13px;color:rgba(255,255,255,.6);margin-top:12px">${T.planTotal} of ${meta.budget} min budget</div></div>
       <div class="panel"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="k">Auto-grouping</span><button onClick=${() => setView('groups')} style="font-size:13px;font-weight:800;color:#8fb0ff">Groups →</button></div>
-        <div style="font-size:15px;line-height:1.45;margin-top:10px;color:rgba(255,255,255,.85)">${meta.groupMode === 'size' ? 'Groups of about ' + meta.groupSize + '. A new group opens when the others are full' : meta.groupCount + ' group' + (meta.groupCount === 1 ? '' : 's') + '. Each student joins the smallest group'}${meta.avoid !== false ? ', avoiding last session’s groupmates where possible' : ''}. Rebalance in Groups before you start.</div>
+        <div style="font-size:15px;line-height:1.45;margin-top:10px;color:rgba(255,255,255,.85)">${meta.groupMode === 'size' ? 'Groups of about ' + meta.groupSize + '. A new group opens when the others are full' : meta.groupCount + ' group' + (meta.groupCount === 1 ? '' : 's') + '. Each student joins the smallest group'}${meta.noRepeat ? ', with people they haven’t met yet where possible' : ''}. Rebalance in Groups before you start.</div>
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:12px"><${GroupBars} data=${data} meta=${meta} active=${active} /></div></div>
     </div>
   </div>`;
@@ -277,18 +277,27 @@ function Groups({ data, meta, act, active, showToast }) {
   const [seed, setSeed] = useState(1);
   const [dragId, setDragId] = useState(null);
   const locked = meta.locked || [];
-  const avoid = meta.avoid !== false;
+  const noRepeat = !!meta.noRepeat;
+  const metCount = Object.keys(meta.met || {}).length;
   const N = active.length;
   const phones = active.filter(p => !p.nophone).length;
   const map = draft ? draft.map : data.groups;
   const n = draft ? draft.n : (meta.groupCount || 1);
   const cols = Array.from({ length: n }, () => []);
   active.forEach(p => { const g = map[p.id]; if (g != null && cols[g]) cols[g].push(p); });
-  const stats = pairStats(map, active);
+  // Pair counts are shown for a reshuffle preview: how many pairs are new vs. already grouped together this class.
+  const stats = draft && draft.reshuffle ? pairStats(map, active, metWith(meta.met, data.groups)) : null;
   const preview = (m = mode, sz = size, c = count) => {
     const nn = planCount(N, m, sz, c), s2 = seed + 1; setSeed(s2);
     if (!N) { act('groupMode', { mode: m, size: sz, count: nn }); setDraft(null); return; }
-    setDraft({ map: assignGroups(active, nn, locked.slice(0, nn), data.groups, avoid, s2 + Date.now() % 1000), n: nn, mode: m, size: sz, reshuffle: true });
+    if (noRepeat) {
+      const pairsMode = m === 'size' && Number(sz) === 2;
+      const cnt = pairsMode ? Math.max(1, Math.floor(N / 2)) : nn;
+      const r = noRepeatGroups({ list: active, count: cnt, locked: locked.slice(0, cnt), groups: data.groups, history: meta.met, rr: meta.rr, pairsMode, seed: s2 });
+      setDraft({ map: r.map, n: r.n, mode: m, size: sz, reshuffle: true, rr: r.rr });
+    } else {
+      setDraft({ map: assignGroups(active, nn, locked.slice(0, nn), data.groups, null, s2), n: nn, mode: m, size: sz, reshuffle: true });
+    }
     setSel(null);
   };
   const setRule = (m, sz, c) => { setMode(m); setSize(sz); setCount(c); preview(m, sz, c); };
@@ -304,7 +313,7 @@ function Groups({ data, meta, act, active, showToast }) {
   };
   const moveTo = (id, g) => { if (!id) return; setDraft({ ...(draft || { n, mode: meta.groupMode, size: meta.groupSize }), map: { ...map, [id]: g } }); setSel(null); };
   const send = async () => {
-    if (await act('groups', { map: draft.map, mode: draft.mode, size: draft.size, count: draft.n, locked: locked.slice(0, draft.n), reshuffle: !!draft.reshuffle }, draft.reshuffle ? 'New groups sent to ' + phones + ' phone' + (phones === 1 ? '' : 's') : 'Changes sent')) setDraft(null);
+    if (await act('groups', { map: draft.map, mode: draft.mode, size: draft.size, count: draft.n, locked: locked.slice(0, draft.n), reshuffle: !!draft.reshuffle, rr: draft.rr || null }, draft.reshuffle ? 'New groups sent to ' + phones + ' phone' + (phones === 1 ? '' : 's') : 'Changes sent')) setDraft(null);
   };
   const cancel = () => { setDraft(null); setSel(null); setMode(meta.groupMode || 'count'); setSize(meta.groupSize || 4); setCount(meta.groupCount || 5); };
   const toggleLock = (g) => { const l = Array.from({ length: n }, (_, i) => !!locked[i]); l[g] = !l[g]; act('lock', { locked: l }, gLabel(g) + (l[g] ? ' locked — reshuffles won’t touch it' : ' unlocked')); };
@@ -321,9 +330,10 @@ function Groups({ data, meta, act, active, showToast }) {
   const bioCounts = data.bioCounts || {};
   return html`<div class="col">
     <div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap">
-      <div style="margin-right:auto"><div style="font-size:28px;font-weight:900;letter-spacing:-.5px">Groups</div><div style="font-size:14px;color:rgba(255,255,255,.6)">${N} student${N === 1 ? '' : 's'} in the class${nd ? ' (incl. ' + nd + ' without a device)' : ''} · ${stats.fresh} new pairs${stats.rep ? ' · ' + stats.rep + ' repeats from last session' : ''}</div></div>
+      <div style="margin-right:auto"><div style="font-size:28px;font-weight:900;letter-spacing:-.5px">Groups</div><div style="font-size:14px;color:rgba(255,255,255,.6)">${N} student${N === 1 ? '' : 's'} in the class${nd ? ' (incl. ' + nd + ' without a device)' : ''}${stats ? ' · ' + stats.fresh + ' new pair' + (stats.fresh === 1 ? '' : 's') + (stats.rep ? ' · ' + stats.rep + ' already met this class' : '') : ''}</div></div>
       <button onClick=${() => act('settings', { emailPolicy: { required: !(meta.emailPolicy && meta.emailPolicy.required) } })} style="min-height:48px;display:flex;align-items:center;gap:10px;background:#1a1c24;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:0 14px;font-size:14px;font-weight:700">Require student email <${Toggle} on=${!!(meta.emailPolicy && meta.emailPolicy.required)} /></button>
-      <button onClick=${() => act('settings', { avoid: !avoid })} style="min-height:48px;display:flex;align-items:center;gap:10px;background:#1a1c24;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:0 14px;font-size:14px;font-weight:700">Avoid last session's groups <${Toggle} on=${avoid} /></button>
+      <button onClick=${() => act('settings', { noRepeat: !noRepeat }, noRepeat ? 'Zero repeats off — reshuffles are fully random' : 'Zero repeats on — reshuffles put everyone with people they haven’t met')} title="Reshuffles put students with people they haven’t been grouped with yet this class. In groups of 2, everyone gets a new partner every round." style="min-height:48px;display:flex;align-items:center;gap:10px;background:#1a1c24;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:0 14px;font-size:14px;font-weight:700">Zero repeats <${Toggle} on=${noRepeat} /></button>
+      ${noRepeat && metCount > 0 && html`<button onClick=${() => act('settings', { resetMet: true }, 'Starting fresh — nobody counts as met')} style="min-height:48px;padding:0 12px;font-size:13px;font-weight:700;color:rgba(255,255,255,.65);text-decoration:underline">Reset who’s met</button>`}
     </div>
     <div class="panel" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <div style="display:flex;gap:4px;background:rgba(255,255,255,.05);border-radius:12px;padding:4px" role="group" aria-label="How to make groups">
