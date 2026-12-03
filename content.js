@@ -68,11 +68,11 @@ export const GAMES = [
     do: 'Grab a sheet of paper. Your group writes the story by hand, one sentence each, passing the paper around.',
     coach: 'One person takes out a sheet of paper and writes the first sentence of the story. Then add one sentence each and pass it on.',
     why: 'A shared creative goal with zero academic pressure — good for breaking tension or re-energizing a long class.',
-    steps: ['One person takes out a sheet of paper and writes the first sentence of the story.', 'Write one sentence that continues the story, then pass the paper to the next person.', 'Go around two or three times.', 'Read the finished story aloud.'],
+    steps: ['One person takes out a sheet of paper and writes the first sentence of the story. If your instructor sends a starting line, write that at the top instead.', 'Write one sentence that continues the story, then pass the paper to the next person.', 'Go around two or three times.', 'Read the finished story aloud.'],
     proj: ['Take out one sheet of paper per group', 'Write the first sentence, then one sentence each', 'Pass the paper on'],
     say: 'Each group, have one person take out a sheet of paper and write the first sentence of a story. Then add one sentence each and pass the paper on. Keep it going until I call time.',
     pushOnly: true, promptLabel: 'Starting lines (optional; phones only show one if you push it)',
-    prompts: [] },
+    prompts: ['The lab lights flickered, and then…', 'Nobody expected the final exam to be…', 'On the first day of class, a strange note appeared on my desk…', 'The professor walked in carrying a goat…', 'My roommate swore the vending machine could talk…', 'We had exactly ten minutes to save the campus…'] },
   // ── Added Nov 2026 from the team's Activities & Prompts doc ──
   { key: 'colorcoded', type: 'learning', name: 'Color Coded', color: '#e5323d', tagline: 'Argue the side you’re given', size: '4 teams', time: '15–20 min', setting: 'Open room',
     card: { kind: 'stance' }, promptLabel: 'Statements (people agree or disagree; the first one is used unless you push another)',
