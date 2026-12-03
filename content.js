@@ -155,7 +155,7 @@ export const SEGS = {
     why: 'Everyone arrives at a different time. Welcome gives early arrivals something to do while the rest join.',
     steps: ['Scan the code or open the link on the screen.', 'Type your name — your phone shows your group.', 'Say hi to someone near you.'],
     proj: ['Scan the code or open the link', 'Type your name — see your group', 'Say hi to someone near you'],
-    say: 'Phones out for a sec. Scan the code on the screen — no app to download. Type your name and your phone will show a color and a shape. Don’t move yet.',
+    say: 'Phones out for a sec. Scan the code on the screen — no app to download. Type your name and your phone will show a color. Don’t move yet.',
     prompts: [] },
   wrap: { key: 'wrap', name: 'Wrap-up', color: '#54d68d', tagline: 'Connect with who you met', size: 'Solo', time: '2–5 min', setting: 'Seats',
     do: 'Send a connection request to anyone you’d like to stay in touch with — under a minute.', coach: 'Tap the people you met below and send requests. You connect when they accept.',
