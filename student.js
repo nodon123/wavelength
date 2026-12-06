@@ -198,7 +198,6 @@ function StudentApp({ code, sid, skey, policy, profile, setProfile, lateIntro, o
   const [tab, setTab] = useState('now');
   const [big, setBig] = useState(false);
   const [sheet, setSheet] = useState(null);
-  const [coachOpen, setCoachOpen] = useState(true);
   const [lateCard, setLateCard] = useState(lateIntro);
   const [toast, showToast] = useToast();
   const lastG = useRef(null), lastSeg = useRef(null);
@@ -215,7 +214,7 @@ function StudentApp({ code, sid, skey, policy, profile, setProfile, lateIntro, o
   useEffect(() => { setAfter(!!(meta && meta.ended)); }, [meta && meta.ended]);
   const segKey = meta ? (meta.agenda[meta.seg] || {}).key + ':' + meta.seg : null;
   const scrollRef = useRef(null);
-  useEffect(() => { if (segKey && lastSeg.current && lastSeg.current !== segKey) { setCoachOpen(true); setTab('now'); if (scrollRef.current) scrollRef.current.scrollTop = 0; } lastSeg.current = segKey; }, [segKey]);
+  useEffect(() => { if (segKey && lastSeg.current && lastSeg.current !== segKey) { setTab('now'); if (scrollRef.current) scrollRef.current.scrollTop = 0; } lastSeg.current = segKey; }, [segKey]);
 
   if (errCode === 'rejoin') return html`<div class="phone dark-bg"><div class="pad" style="justify-content:center;gap:16px"><div class="h1">Rejoin on this phone</div><div class="sub">This phone isn’t signed in to the class anymore. Rejoin to get your group back.</div><button class="btn btn-white" onClick=${onRejoin}>Rejoin class</button></div></div>`;
   if (error && !data) return html`<div class="phone dark-bg"><div class="pad" style="justify-content:center;gap:16px"><div class="h1">Can't reach the class</div><div class="sub">${error}</div><button class="btn btn-white" onClick=${refresh}>Try again</button></div></div>`;
@@ -271,13 +270,6 @@ function StudentApp({ code, sid, skey, policy, profile, setProfile, lateIntro, o
       </div>
     </div>
     ${offline && html`<div class="netpill" style="margin:0 16px 8px;flex-shrink:0"><span style="width:8px;height:8px;border-radius:50%;background:#f5c26b;animation:wl-livedot 1.2s infinite;flex-shrink:0"></span>Weak connection · your group is saved on this phone. Updates will catch up.</div>`}
-    ${tab === 'now' && meta.launched && !meta.ended && html`<div style="margin:0 16px 8px;background:#fff;color:#101116;border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.2);flex-shrink:0">
-      <button onClick=${() => setCoachOpen(!coachOpen)} style="width:100%;min-height:50px;padding:10px 14px;display:flex;align-items:center;gap:12px;text-align:left;color:#101116">
-        <span class="orb" style="width:30px;height:30px;flex-shrink:0;color:#fff;background:radial-gradient(circle at 38% 32%,var(--cs),var(--c))"><${Shape} g=${g} size=${14} /></span>
-        <span style="flex:1;min-width:0"><span style="display:block;font-size:10.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:rgba(16,17,22,.5)">Do this now · ${seg.name}</span>
-          <span style=${{ display: 'block', fontSize: coachOpen ? '15px' : '14px', fontWeight: 700, lineHeight: 1.3, marginTop: '2px', whiteSpace: coachOpen ? 'normal' : 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>${seg.coach}</span></span>
-        <span style="font-size:12px;font-weight:800;color:rgba(16,17,22,.45);align-self:flex-start;padding-top:2px">${coachOpen ? 'Hide' : 'Show'}</span>
-      </button></div>`}
 
     <div ref=${scrollRef} style=${{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', zoom: big ? 1.2 : 1 }}>
       ${tab === 'now' && html`<div style="padding:4px 16px 24px;display:flex;flex-direction:column;gap:14px">
@@ -293,9 +285,8 @@ function StudentApp({ code, sid, skey, policy, profile, setProfile, lateIntro, o
           ${meta.launched && isGame && html`<button class="btn-sm" style="margin-top:16px;background:#fff;color:var(--cd);border-radius:30px" onClick=${() => setSheet('guide')}>More about this game</button>`}
         </div>`}
         ${cardOn && html`<${GameCard} seg=${seg} prompts=${prompts} g=${g} pushed=${meta.pushedPrompt} />`}
-        ${meta.launched && !meta.ended && isGame && html`<${StepList} steps=${seg.steps} />`}
         ${meta.pushedPrompt && !groupTalk && !(cardOn && seg.card.kind === 'stance') && html`<div class="card-white"><div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;opacity:.6">From your instructor</div><div style="font-size:21px;font-weight:800;line-height:1.25;margin-top:8px">${meta.pushedPrompt}</div></div>`}
-        ${groupTalk && html`<div class="card-white"><div style="font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;opacity:.55">${meta.pushedPrompt ? (segItem.key === 'truths' ? 'Theme from your instructor' : 'From your instructor') : 'Talk about this with your group'}</div><div style="font-size:21px;font-weight:800;line-height:1.25;margin-top:6px">${talkText}</div></div>`}
+        ${groupTalk && html`<div class="card-white"><div style="font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase;opacity:.55">${meta.pushedPrompt ? (segItem.key === 'truths' ? 'Theme from your instructor' : segItem.key === 'story' ? 'Starting line' : 'From your instructor') : 'Talk about this with your group'}</div><div style="font-size:21px;font-weight:800;line-height:1.25;margin-top:6px">${talkText}</div>${meta.pushedPrompt && segItem.key === 'story' && html`<div style="font-size:14px;font-weight:600;line-height:1.4;margin-top:8px;opacity:.7">Write this at the top of your paper, then pass it on.</div>`}</div>`}
         ${meta.launched && !meta.ended && segItem.key === 'biography' && html`<${BioStream} auth=${auth} me=${me} g=${g} mates=${mates} toast=${showToast} refresh=${refresh} />`}
         ${doneBtn}
         ${meta.calledNum && segItem.key === 'molecules' && html`<div class="card-white" style="text-align:center"><div style="font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;opacity:.6">Make a group of</div><div style="font-size:72px;font-weight:900;line-height:1">${meta.calledNum}</div></div>`}
@@ -565,15 +556,6 @@ function ConnectTab({ auth, policy, data, me, profile, saveProfile, toast, refre
       ${x.linkedin && html`<a href=${/^https?:/.test(x.linkedin) ? x.linkedin : 'https://' + x.linkedin} target="_blank" rel="noopener" style="font-size:12px;font-weight:800;background:rgba(255,255,255,.16);padding:8px 12px;border-radius:20px;color:#fff;text-decoration:none">LinkedIn</a>`}
       <button class="btn-sm" style="color:rgba(255,255,255,.6);padding:0 8px" aria-label=${'Remove ' + x.name} onClick=${() => { if (confirm('Remove ' + x.name + ' from your connections?')) call({ op: 'cancel', id: x.id }, 'Connection removed'); }}>×</button>
     </div>`)}
-  </div>`;
-}
-
-// Numbered steps shown right on the Now screen, so students don't have to open a sheet to know what to do.
-function StepList({ steps }) {
-  if (!steps || !steps.length) return null;
-  return html`<div class="card" style="padding:18px 20px;display:flex;flex-direction:column;gap:10px">
-    <div style="font-size:11.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:rgba(255,255,255,.7)">What you do</div>
-    ${steps.map((t, i) => html`<div style="display:flex;gap:11px;align-items:flex-start"><span style="width:24px;height:24px;border-radius:50%;flex-shrink:0;background:rgba(255,255,255,.22);font-size:12.5px;font-weight:900;display:flex;align-items:center;justify-content:center">${i + 1}</span><span style="font-size:15px;line-height:1.38;padding-top:2px">${t}</span></div>`)}
   </div>`;
 }
 
