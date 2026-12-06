@@ -404,3 +404,54 @@ test('zero repeats: history is recorded on reshuffle, hidden from students, clea
   t = await teacher(code);
   assert.deepEqual(t.meta.met, {});
 });
+
+test('back: steps to the previous activity, resumes its timer, and reopens a class after End class', async () => {
+  const realNow = Date.now; let clock = realNow();
+  Date.now = () => clock;
+  try {
+    const code = await makeClass();
+    await join(code, 'Ana');
+    await fac(code, 'agenda', { agenda: [{ key: 'welcome', mins: 3 }, { key: 'frequency', mins: 7 }, { key: 'wrap', mins: 3 }] });
+    // Back before the class starts does nothing.
+    await fac(code, 'back');
+    let m = (await teacher(code)).meta;
+    assert.equal(m.launched, false);
+    await fac(code, 'start');
+    clock += 60000;                                   // 1 min in Welcome
+    await fac(code, 'back');                          // already at the first activity: no change
+    m = (await teacher(code)).meta;
+    assert.equal(m.seg, 0);
+    await fac(code, 'next');                          // to Frequency
+    clock += 120000;                                  // 2 min in Frequency
+    await fac(code, 'push', { text: 'A prompt' });
+    const roundBefore = (await teacher(code)).meta.round;
+    await fac(code, 'back');                          // back to Welcome: resumes at 1 min
+    m = (await teacher(code)).meta;
+    assert.equal(m.seg, 0);
+    assert.equal(m.segAccum, 60000);
+    assert.equal(m.running, true);
+    assert.equal(m.pushedPrompt, null);
+    assert.ok(m.round > roundBefore, 'done marks reset');
+    assert.equal(m.priorMs, 120000, 'class time counts finished time only');
+    clock += 30000;
+    await fac(code, 'next');                          // forward to Frequency again: resumes at 2 min
+    m = (await teacher(code)).meta;
+    assert.equal(m.seg, 1);
+    assert.equal(m.segAccum, 120000);
+    assert.equal(m.priorMs, 90000);
+    await fac(code, 'next'); await fac(code, 'next'); // through Wrap-up to End class
+    m = (await teacher(code)).meta;
+    assert.equal(m.ended, true);
+    await fac(code, 'back');                          // reopens Wrap-up
+    m = (await teacher(code)).meta;
+    assert.equal(m.ended, false);
+    assert.equal(m.seg, 2);
+    assert.equal(m.running, true);
+    // Editing the agenda clears saved times, since positions may have moved.
+    await fac(code, 'agenda', { agenda: [{ key: 'welcome', mins: 3 }, { key: 'frequency', mins: 7 }, { key: 'wrap', mins: 3 }] });
+    await fac(code, 'back');
+    m = (await teacher(code)).meta;
+    assert.equal(m.seg, 1);
+    assert.equal(m.segAccum, 0);
+  } finally { Date.now = realNow; }
+});
