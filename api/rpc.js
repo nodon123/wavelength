@@ -104,7 +104,7 @@ function closeSession(st, code, now) {
     keep.push(p);
   }
   st.groups = {};
-  Object.assign(m, { launched: false, ended: false, seg: 0, segAccum: 0, segStartedAt: null, running: false, priorMs: 0, pushedPrompt: null, projMode: 'join', projKey: null,
+  Object.assign(m, { launched: false, ended: false, seg: 0, segAccum: 0, segStartedAt: null, running: false, priorMs: 0, segUsed: {}, pushedPrompt: null, projMode: 'join', projKey: null,
     session: (m.session || 1) + 1, round: (m.round || 0) + 1, headcount: 0, groupsSent: false, lastClosedAt: now });
   const manual = keep.filter(p => p.nophone && p.status === 'active');
   m.met = {}; m.rr = null;   // "who has met whom" is per class session
@@ -243,15 +243,30 @@ async function facilitatorAction(code, body, now) {
   if (st.meta.pinHash !== hash(body.pin)) throw err(403, 'Wrong facilitator PIN');
   const m = st.meta, a = body.action, cmds = [], result = { ok: true };
   const elapsed = () => (m.segAccum || 0) + (m.running && m.segStartedAt ? now - m.segStartedAt : 0);
+  // Time used in each activity, by agenda position, so going back resumes an activity's timer.
+  // priorMs counts finished time only: entering an activity moves its used time out of priorMs and into segAccum.
+  const leaveSeg = () => { const t = elapsed(); m.priorMs = (m.priorMs || 0) + t; m.segUsed = { ...(m.segUsed || {}), [m.seg]: t }; };
+  const enterSeg = (i) => {
+    const used = (m.segUsed || {})[i] || 0;
+    m.priorMs = Math.max(0, (m.priorMs || 0) - used);
+    Object.assign(m, { seg: i, segAccum: used, segStartedAt: now, running: true, pushedPrompt: null, shownPrompts: [], projKey: null, calledNum: null });
+  };
   const saveStudents = (list) => { const flat = []; list.forEach(p => flat.push(p.id, JSON.stringify(p))); if (flat.length) cmds.push(['HSET', K(code, 's'), ...flat]); };
   const saveGroups = (list) => { const flat = []; list.forEach(p => { if (st.groups[p.id] != null) flat.push(p.id, String(st.groups[p.id])); }); if (flat.length) cmds.push(['HSET', K(code, 'g'), ...flat]); };
   switch (a) {
-    case 'start': cmds.push(['SET', K(code, 'open'), String(now), 'NX']); m.round = (m.round || 0) + 1; Object.assign(m, { launched: true, ended: false, seg: 0, segAccum: 0, segStartedAt: now, running: true, pushedPrompt: null, shownPrompts: [], projMode: 'instructions', projKey: null, priorMs: 0 }); break;
+    case 'start': cmds.push(['SET', K(code, 'open'), String(now), 'NX']); m.round = (m.round || 0) + 1; Object.assign(m, { launched: true, ended: false, seg: 0, segAccum: 0, segStartedAt: now, running: true, pushedPrompt: null, shownPrompts: [], projMode: 'instructions', projKey: null, priorMs: 0, segUsed: {} }); break;
     case 'next': {
       m.round = (m.round || 0) + 1;
-      m.priorMs = (m.priorMs || 0) + elapsed();
+      leaveSeg();
       if (m.seg >= m.agenda.length - 1) Object.assign(m, { ended: true, running: false, segAccum: 0, segStartedAt: null });
-      else Object.assign(m, { seg: m.seg + 1, segAccum: 0, segStartedAt: now, running: true, pushedPrompt: null, shownPrompts: [], projKey: null, calledNum: null });
+      else enterSeg(m.seg + 1);
+      break;
+    }
+    // Step back one activity (or reopen the last one after End class). Its timer picks up where it left off.
+    case 'back': {
+      if (!m.launched) break;
+      if (m.ended) { m.round = (m.round || 0) + 1; m.ended = false; enterSeg(Math.min(m.seg, m.agenda.length - 1)); }
+      else if (m.seg > 0) { m.round = (m.round || 0) + 1; leaveSeg(); enterSeg(m.seg - 1); }
       break;
     }
     case 'pause': if (m.running) { m.segAccum = elapsed(); m.running = false; m.segStartedAt = null; } break;
@@ -266,6 +281,7 @@ async function facilitatorAction(code, body, now) {
       if (ag.length >= 2) m.agenda = ag;
       if (body.budget) m.budget = Math.max(5, Math.min(180, Number(body.budget)));
       if (m.seg > m.agenda.length - 1) m.seg = m.agenda.length - 1;
+      m.segUsed = {};   // positions may have moved, so saved times no longer match
       break;
     }
     case 'content': {

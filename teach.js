@@ -237,6 +237,7 @@ function RunLive({ data, meta, T, act, active, online, setView, setGuide, openSc
           ${!meta.ended && html`<button class="gbtn" style="min-height:50px" onClick=${() => act(meta.running ? 'pause' : 'resume')}>${meta.running ? 'Pause' : 'Resume'}</button>
           <button class="gbtn" style="min-height:50px" onClick=${() => act('addMin')}>+1 min</button>
           <button class="gbtn" style="min-height:50px" onClick=${() => setGuide(T.item.key)}>Guide</button>`}
+          ${meta.launched && (meta.ended || T.segIdx > 0) && html`<button class="gbtn" style="min-height:50px" aria-label=${'Back to ' + (meta.ended ? T.seg.name : info(meta.agenda[T.segIdx - 1].key).name)} onClick=${() => act('back', {}, 'Back to: ' + (meta.ended ? T.seg.name : info(meta.agenda[T.segIdx - 1].key).name))}>← Back</button>`}
           ${!meta.ended && html`<button class="gbtn blue" style="flex:1;min-height:50px;font-size:16px;min-width:200px" onClick=${() => act('next', {}, T.next ? 'Now: ' + T.next.name : 'Class wrapped · wrap-up sent to phones')}>${T.next ? 'Next: ' + T.next.name : 'End class'} →</button>`}
           ${meta.ended && html`<button class="gbtn blue" style="min-height:50px" onClick=${() => setView('wrap')}>Go to wrap-up →</button>`}
         </div>
